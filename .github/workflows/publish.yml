@@ -1,0 +1,19 @@
+name: Put a built map online
+# Publishes the map from an earlier "Ski map" run, without downloading the data again.
+on:
+  workflow_dispatch:
+    inputs:
+      run: { description: Number in the address of the Ski map run, required: true }
+permissions: { actions: read, pages: write, id-token: write }
+concurrency: { group: tiles }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: github-pages, run-id: "${{ inputs.run }}", github-token: "${{ github.token }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: github-pages, path: artifact.tar, retention-days: 1 }
+      - id: d
+        uses: actions/deploy-pages@v4
