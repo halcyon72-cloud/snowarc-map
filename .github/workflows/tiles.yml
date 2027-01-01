@@ -1,0 +1,60 @@
+name: Ski map
+on:
+  workflow_dispatch:
+    inputs:
+      publish: { description: Put the new map online, type: boolean, default: false }
+  schedule:
+    - cron: "17 9 * * 2" # Tuesdays. OpenSkiData allows one automatic download a day.
+permissions: { contents: read }
+concurrency: { group: tiles }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - id: tools
+        uses: actions/cache@v4
+        with: { path: ~/tools, key: tippecanoe-2.78.0 }
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libsqlite3-dev zlib1g-dev
+          git clone -q --depth 1 --branch 2.78.0 https://github.com/felt/tippecanoe.git /tmp/t
+          make -C /tmp/t -j4 tippecanoe tile-join tippecanoe-decode
+          mkdir -p ~/tools && cp /tmp/t/{tippecanoe,tile-join,tippecanoe-decode} ~/tools/
+      - run: echo "$HOME/tools" >> "$GITHUB_PATH"
+      - name: Check the tools on sample data
+        run: node test.mjs
+      - name: Download OpenSkiData
+        run: |
+          mkdir data
+          for f in ski_areas runs lifts spots; do
+            curl -fsS --compressed --retry 3 -A "SnowArc map (https://halcyon72-cloud.github.io/skiday/)" -o data/$f.geojson https://tiles.openskimap.org/geojson/$f.geojson
+          done
+          ls -l data
+      - name: Build
+        run: |
+          mkdir site
+          bash build.sh data site/ski.pmtiles 14
+          bash build.sh data /tmp/ski13.pmtiles 13
+          ls -l site/ski.pmtiles /tmp/ski13.pmtiles | tee -a "$GITHUB_STEP_SUMMARY"
+          date -u +'{"built":"%Y-%m-%d"}' > site/version.json
+          cp index.html site/
+      - name: Stop if the map came out too small or too big to host
+        run: |
+          s=$(stat -c %s site/ski.pmtiles)
+          test "$s" -gt 50000000 && test "$s" -lt 900000000
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site, retention-days: 7 }
+  publish:
+    needs: build
+    if: inputs.publish || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
