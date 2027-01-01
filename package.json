@@ -1,0 +1,1 @@
+{ "name": "snowarc-map", "private": true, "type": "module", "dependencies": { "openskidata-format": "16.1.0" } }
